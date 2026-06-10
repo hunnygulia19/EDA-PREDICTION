@@ -1,0 +1,154 @@
+import os
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+
+from sklearn.model_selection import train_test_split
+from sklearn.compose import ColumnTransformer
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
+from sklearn.impute import SimpleImputer
+from sklearn.pipeline import Pipeline
+from sklearn.linear_model import LinearRegression, LogisticRegression
+from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score, accuracy_score, classification_report
+
+plt.rcParams["figure.figsize"] = (9, 5)
+plt.rcParams["axes.grid"] = True
+
+DATASET_PATH = r"sample_data.csv"
+
+def load_dataset(path: str) -> pd.DataFrame:
+    if not os.path.exists(path):
+        raise FileNotFoundError(f"File not found: {path}")
+    df = pd.read_csv(path)
+    print(f"✅ Loaded: {path} | Shape: {df.shape}")
+    return df
+
+df_raw = load_dataset(DATASET_PATH)
+
+
+df = df_raw.copy()
+df.columns = [str(c).strip().lower().replace(" ", "_") for c in df.columns]
+df.drop_duplicates(inplace=True)
+
+num_cols = df.select_dtypes(include=[np.number]).columns.tolist()
+cat_cols = df.select_dtypes(exclude=[np.number]).columns.tolist()
+
+for c in num_cols:
+    df[c] = df[c].fillna(df[c].median())
+for c in cat_cols:
+    if df[c].isna().any():
+        df[c] = df[c].fillna(df[c].mode().iloc[0])
+
+print("✅ Data cleaned. Columns:", df.columns.tolist())
+
+def plot_hist(col: str, bins: int = 30):
+    df[col].plot(kind="hist", bins=bins, edgecolor="black")
+    plt.title(f"Histogram: {col}")
+    plt.show()
+
+def plot_scatter(x: str, y: str):
+    plt.scatter(df[x], df[y], alpha=0.7)
+    plt.title(f"Scatter: {x} vs {y}")
+    plt.show()
+
+def plot_line(x: str, y: str):
+    plt.plot(df[x], df[y])
+    plt.title(f"Line: {x} vs {y}")
+    plt.show()
+
+def plot_box(col: str):
+    df[[col]].plot(kind="box")
+    plt.title(f"Boxplot: {col}")
+    plt.show()
+
+def correlation_heatmap():
+    corr = df.corr(numeric_only=True)
+    plt.imshow(corr, cmap="coolwarm", interpolation="nearest")
+    plt.xticks(range(len(corr.columns)), corr.columns, rotation=45, ha="right")
+    plt.yticks(range(len(corr.columns)), corr.columns)
+    plt.colorbar()
+    plt.title("Correlation Heatmap")
+    plt.show()
+
+
+def build_model(X, y):
+    num_pipe = Pipeline([("imputer", SimpleImputer(strategy="median")), ("scaler", StandardScaler())])
+    cat_pipe = Pipeline([("imputer", SimpleImputer(strategy="most_frequent")), ("onehot", OneHotEncoder(handle_unknown="ignore"))])
+
+    pre = ColumnTransformer([("num", num_pipe, X.select_dtypes(include=[np.number]).columns.tolist()),
+                             ("cat", cat_pipe, X.select_dtypes(exclude=[np.number]).columns.tolist())])
+
+    is_num_target = pd.api.types.is_numeric_dtype(y)
+    if is_num_target and y.nunique() <= 10:
+        is_num_target = False
+
+    if is_num_target:
+        model = LinearRegression()
+        task = "regression"
+    else:
+        model = LogisticRegression(max_iter=1000)
+        task = "classification"
+
+    pipe = Pipeline([("preprocessor", pre), ("model", model)])
+    return pipe, task
+
+def train_and_eval(target_col: str):
+    features = [c for c in df.columns if c != target_col]
+    X, y = df[features], df[target_col]
+    pipe, task = build_model(X, y)
+    X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.2, random_state=42)
+    pipe.fit(X_tr, y_tr)
+    y_pred = pipe.predict(X_te)
+
+    if task == "regression":
+        print(f"✅ Regression | MAE={mean_absolute_error(y_te,y_pred):.2f} | RMSE={mean_squared_error(y_te,y_pred,squared=False):.2f} | R2={r2_score(y_te,y_pred):.2f}")
+    else:
+        if y.dtype.kind in "biu":
+            y_pred = np.round(y_pred).astype(int)
+        acc = accuracy_score(y_te, y_pred)
+        print(f"✅ Classification | Accuracy={acc:.2f}")
+        print(classification_report(y_te, y_pred))
+    return pipe, task, features
+
+_last_model = {"pipe": None, "task": None, "features": None, "target": None}
+
+
+def app_loop():
+    global _last_model
+    while True:
+        print("\n=== MENU ===")
+        print("1) Histogram\n2) Scatter\n3) Line\n4) Box\n5) Correlation Heatmap\n6) Train Model\n7) Predict One\n8) Exit")
+        ch = input("Choice: ").strip()
+        try:
+            if ch == "1":
+                col = input("Column: "); plot_hist(col)
+            elif ch == "2":
+                x = input("X column: "); y = input("Y column: "); plot_scatter(x,y)
+            elif ch == "3":
+                x = input("X column: "); y = input("Y column: "); plot_line(x,y)
+            elif ch == "4":
+                col = input("Column: "); plot_box(col)
+            elif ch == "5":
+                correlation_heatmap()
+            elif ch == "6":
+                target = input("Target column: ")1
+                
+                pipe, task, feats = train_and_eval(target)
+                _last_model = {"pipe": pipe, "task": task, "features": feats, "target": target}
+            elif ch == "7":
+                if _last_model["pipe"] is None:
+                    print("⚠️ train the model First.")
+                else:
+                    row = {}
+                    for f in _last_model["features"]:
+                        val = input(f"{f}: ")
+                        row[f] = float(val) if f in num_cols else val
+                    X_new = pd.DataFrame([row])
+                    pred = _last_model["pipe"].predict(X_new)[0]
+                    print(f"🎯 Predicted {_last_model['target']}: {pred}")
+            elif ch == "8":
+                print("👋 Exiting"); break
+            else:
+                print("❌ Wrong choice")
+        except Exception as e:
+            print("⚠️ Error:", e)
